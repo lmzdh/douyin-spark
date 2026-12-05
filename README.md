@@ -1,0 +1,165 @@
+﻿# 抖音「续火花」定时发送工具（Windows 客户端版）
+
+每天固定时间，用你自己电脑上的 **抖音 PC 客户端**，给指定好友各发一条指定文字，用来维持聊天火花。
+
+> **非官方工具，仅限个人账号、自己的好友、每天一次使用。** 界面自动化可能违反平台协议，存在限流、验证或账号受限风险；禁止群发、营销和骚扰。详见 [DISCLAIMER.md](DISCLAIMER.md)。
+
+## 功能
+
+- 到点自动启动/唤醒抖音，不需要提前打开。
+- 按昵称找到好友，进入聊天页，清空输入框后输入文字，逐字核对一致才发送。
+- 发完一个退回消息列表，再处理下一个；结束后按开跑前的状态收尾：本来开着就最小化，程序拉起的就关闭。
+- 不依赖固定窗口坐标：UIA 元素查询优先，截图方差和本地 OCR 兜底。
+- v3.2：发送台账防重复、单实例锁、锁屏延后重试、多屏 / DPI、依赖锁定。
+
+## 工作原理
+
+1. 找/启动抖音：配置路径 → 运行中的进程 → 常见安装位置 → 桌面三层目录。
+2. 打开右上角「消息」面板。
+3. 在会话列表按昵称找好友（虚拟滚动，找不到就继续翻）。
+4. 核对聊天页顶部标题确实是该好友。
+5. 清空输入框，粘贴文字，逐字核对。
+6. 回车发送。
+7. 退回消息列表，处理下一个。
+8. 全部结束后收尾。
+
+全程不登录网页版、不扫码、不接触账号密码；OCR 在本机运行，截图不上传。
+
+## 环境要求
+
+- Windows 10 / 11，64 位
+- 抖音 PC 客户端已登录（开着、最小化、托盘都可以；没启动时程序会尝试拉起）
+- Python 3.10+，推荐 3.12
+- 安装依赖时需要网络；日常发送只需抖音能联网
+- 磁盘约 300 MB（依赖 + 日志）
+
+## 安装
+
+```powershell
+git clone https://github.com/lmzdh/douyin-spark.git
+cd douyin-spark\scripts
+powershell -ExecutionPolicy Bypass -File setup_windows.ps1
+```
+
+安装脚本会：
+
+- 检测 Python（低于 3.10 会明确报错）
+- 按 `scripts/requirements.txt` 安装锁定版本的依赖
+- 默认安装到桌面 `抖音续火花` 文件夹（可用 `-Dir` 指定）
+- 生成 `config.json`
+- 在桌面创建三个快捷方式：`3_演练不发消息`、`4_设为每天定时`、`5_立即发送一次`
+
+## 配置
+
+打开安装目录里的 `config.json`：
+
+```json
+{
+  "time": "23:59",
+  "random_delay_seconds": [0.6, 1.2],
+  "task_name": "DouyinSpark",
+  "douyin_exe": "",
+  "minimize_after": true,
+  "messages": [
+    { "nickname": "好友昵称A", "text": "续火花" },
+    { "nickname": "好友昵称B", "text": "续火花" }
+  ]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `time` | 每天几点跑，24 小时制 `HH:MM` |
+| `random_delay_seconds` | 两个好友之间的随机停顿（秒），默认 `[0.6, 1.2]` |
+| `task_name` | Windows 计划任务名称，默认 `DouyinSpark` |
+| `douyin_exe` | 可留空；抖音装在非默认目录且没运行时，填 `douyin.exe` 绝对路径（反斜杠写两个） |
+| `minimize_after` | 跑完后抖音本来开着时，是否最小化，默认 `true` |
+| `messages` | 按顺序处理的好友，`nickname` 是抖音里显示的完整昵称，`text` 是要发的文字 |
+
+注意：`config.json` 含好友昵称，已经写进 `.gitignore`，**不要提交到 GitHub**。仓库里的 `assets/config.template.json` 才是模板。
+
+## 使用
+
+第一次务必先演练：
+
+```powershell
+py -3.12 douyin_client.py --probe
+```
+
+日志出现「本轮结束，全部成功」后再真发：
+
+```powershell
+py -3.12 douyin_client.py --once
+```
+
+设为每天定时：
+
+```powershell
+py -3.12 douyin_client.py --install-task
+```
+
+也可以直接双击安装脚本生成的三个快捷方式。命令行参数：
+
+- `--probe`：只输入不发送（演练）
+- `--once`：真发一轮
+- `--force`：忽略 12 小时去重记录强制重发
+- `--install-task` / `--uninstall-task`：建/删计划任务
+
+## 项目结构
+
+```text
+douyin-spark/
+├─ README.md
+├─ LICENSE
+├─ CHANGELOG.md
+├─ DISCLAIMER.md
+├─ SKILL.md
+├─ scripts/
+│  ├─ douyin_client.py
+│  ├─ launcher.py
+│  ├─ setup_windows.ps1
+│  └─ requirements.txt
+├─ assets/
+│  ├─ config.template.json
+│  └─ 查看今天的日志.bat
+├─ references/
+│  └─ troubleshooting.md
+├─ docs/
+│  ├─ 使用说明_v3.2.0.txt
+│  ├─ 使用说明_v3.2.0.pdf
+│  └─ release-notes-v3.2.0.md
+└─ release/
+   └─ 抖音续火花-v3.2.0.zip
+```
+
+`release/` 里的 zip 是完整包（源码 + 文档），方便不想用 git 的人直接下载；压缩包内不再包含 `release/` 自身。
+
+## 日志与排障
+
+- 当天日志：安装目录 `logs\YYYY-MM-DD-client.log`
+- 最近一次结果：`%LOCALAPPDATA%\DouyinSpark\last_result.txt`
+- 定时任务日志：`%LOCALAPPDATA%\DouyinSpark\launcher.log`
+- 详细排障：[references/troubleshooting.md](references/troubleshooting.md)
+- 完整说明：[docs/使用说明_v3.2.0.txt](docs/使用说明_v3.2.0.txt) / [PDF](docs/使用说明_v3.2.0.pdf)
+
+## 隐私与合规
+
+- 所有数据都在本机，不上传。程序不读取、不保存抖音账号密码。
+- `config.json`、`sent.json`、`logs/*.log` 含好友昵称或发送内容，分享前请删除。
+- 抖音没有开放个人私信接口，本工具是界面自动化，平台可能视为非人工操作，存在限流、要求验证甚至账号受限的风险。
+- 仅限个人账号、自己的好友、每天一次、少量发送；禁止陌生人群发、营销引流、骚扰。
+- 本项目非官方产品，与抖音官方无关；使用风险由使用者自行承担。
+
+## 安全
+
+- 依赖扫描：`pip-audit -r scripts/requirements.txt` 无已知漏洞；Pillow 固定为 `>=13.0.0,<14`。
+- 静态扫描：Bandit 无中/高危；低危提示集中在异常兜底和 `subprocess` 调用。
+- 这是基础安全检查，不等于完整代码审计；下载后请自行核对 Release 附件和 SHA256。
+
+## 更新记录
+
+见 [CHANGELOG.md](CHANGELOG.md)。
+
+## License
+
+[MIT](LICENSE)

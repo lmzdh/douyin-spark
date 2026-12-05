@@ -1,0 +1,36 @@
+# 本地配置与运行数据（含好友昵称）
+config.json
+sent.json
+install.json
+last_result.txt
+launcher.log
+history.log
+logs/
+screenshots/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 构建与发布
+dist/
+build/
+_发布/
+*.zip
+!release/*.zip
+*.lnk
+
+# 内部记录
+进度记录_*.md
+压缩包校验报告_*.md
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

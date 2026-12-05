@@ -1,0 +1,20 @@
+{
+  "time": "23:59",
+  "random_delay_seconds": [
+    0.6,
+    1.2
+  ],
+  "task_name": "DouyinSpark",
+  "douyin_exe": "",
+  "minimize_after": true,
+  "messages": [
+    {
+      "nickname": "好友昵称A",
+      "text": "续火花"
+    },
+    {
+      "nickname": "好友昵称B",
+      "text": "续火花"
+    }
+  ]
+}
