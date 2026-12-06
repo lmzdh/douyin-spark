@@ -24,6 +24,12 @@
 4. 修改安装目录里的 `config.json`。
 5. 先 `--probe` 演练，再 `--once` 真发，最后 `--install-task`。
 
+### 安装脚本参数（2026-12-06 修订）
+
+- 无人值守安装：`setup_windows.ps1 -NonInteractive`，不等待回车，并跳过覆盖安装时的自动 `--probe`。
+- 保留交互但跳过自动演练：`setup_windows.ps1 -SkipProbe`。
+- 覆盖安装且 `config.json` 已存在时，默认仍会跑一次 `--probe`（只输入不发送）；自检失败只提示，不阻断安装。
+
 ## 已知限制
 
 - 仅支持 Windows 10/11 和抖音 PC 客户端；抖音客户端更新后界面变化可能导致脚本失效。

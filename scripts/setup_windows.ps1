@@ -2,12 +2,39 @@
 # 用法：powershell -ExecutionPolicy Bypass -File setup_windows.ps1
 #      想装到别的位置：-Dir "D:\tools\douyin-spark"
 #      快捷方式不放桌面：-ShortcutDir "D:\tools"
+#      无人值守安装：-NonInteractive（不等待回车，并跳过自动演练）
+#      保留交互但跳过自动演练：-SkipProbe
 param(
     [string]$Dir = (Join-Path ([Environment]::GetFolderPath("Desktop")) "抖音续火花"),
-    [string]$ShortcutDir = [Environment]::GetFolderPath("Desktop")
+    [string]$ShortcutDir = [Environment]::GetFolderPath("Desktop"),
+    [switch]$NonInteractive,
+    [switch]$SkipProbe
 )
 
 $ErrorActionPreference = "Stop"
+
+# 判断当前是否适合弹出“按回车关闭”的暂停：
+# - 显式 -NonInteractive 时不暂停；
+# - 输入被重定向（CI、定时任务、管道）时不暂停；
+# - 普通双击/终端运行仍然暂停，方便看错误。
+$script:CanPrompt = $true
+if ($NonInteractive) {
+    $script:CanPrompt = $false
+} else {
+    try {
+        if ([Console]::IsInputRedirected) { $script:CanPrompt = $false }
+    } catch {
+        $script:CanPrompt = $false
+    }
+}
+
+function Pause-IfInteractive {
+    param([string]$Prompt = "按回车关闭")
+    if ($script:CanPrompt) {
+        Read-Host $Prompt
+    }
+}
+
 $skillRoot = Split-Path $PSScriptRoot -Parent
 $srcScript = Join-Path $PSScriptRoot "douyin_client.py"
 $srcLauncher = Join-Path $PSScriptRoot "launcher.py"
@@ -67,7 +94,7 @@ if (-not $py) {
 if (-not $py) {
     Write-Host "❌ 没找到可用的 Python（需要 3.10 或更新，推荐 3.12）" -ForegroundColor Red
     Write-Host "   请到 https://www.python.org/downloads/ 装 Python 3.12，安装时勾选 Add python.exe to PATH，装完重开这个窗口"
-    Read-Host "按回车关闭"
+    Pause-IfInteractive
     exit 1
 }
 Write-Host "Python：$py $($verArgs -join '')"
@@ -83,22 +110,33 @@ if (Test-Path $req) {
 }
 if ($LASTEXITCODE -ne 0) {
     Write-Host "❌ 依赖安装失败，请检查网络后重试" -ForegroundColor Red
-    Read-Host "按回车关闭"
+    Pause-IfInteractive
     exit 1
 }
 & $py @verArgs -c "import pywinauto, pyperclip, rapidocr_onnxruntime, cv2, PIL, numpy" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "❌ 依赖装上了但导入失败，请把上面的报错发出来" -ForegroundColor Red
-    Read-Host "按回车关闭"
+    Pause-IfInteractive
     exit 1
 }
 
 # 3) 已经填过好友的话，先演练一次确认能认到窗口（不发送任何消息）
-if (-not $fresh) {
+#    无人值守（-NonInteractive / 输入被重定向）或显式 -SkipProbe 时跳过：
+#    自动演练会还原抖音窗口并模拟点击/粘贴，脚本环境里既没人看结果，也可能卡住。
+if (-not $fresh -and -not $SkipProbe -and $script:CanPrompt) {
     Write-Host "正在自检（只会读取界面，不会发消息）..."
     Push-Location $Dir
-    & $py @verArgs douyin_client.py --probe
-    Pop-Location
+    try {
+        & $py @verArgs douyin_client.py --probe
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "⚠️ 自检未通过（退出码 $LASTEXITCODE），安装已完成；建议手动双击「3_演练不发消息」排查。" -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host "⚠️ 自检出错：$($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "   安装已完成；建议手动双击「3_演练不发消息」排查。" -ForegroundColor Yellow
+    } finally {
+        Pop-Location
+    }
 }
 
 # 4) 快捷方式
@@ -128,4 +166,4 @@ Write-Host "2) 双击「3_演练不发消息」确认一遍——只在输入框
 Write-Host "3) 日志出现「本轮结束，全部成功」后，双击「5_立即发送一次」真发一次"
 Write-Host "4) 双击「4_设为每天定时」注册每天自动发送"
 Write-Host ""
-Read-Host "按回车关闭"
+Pause-IfInteractive

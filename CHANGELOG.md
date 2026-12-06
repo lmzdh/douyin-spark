@@ -23,6 +23,12 @@
 - Pillow 升级到 `>=13.0.0,<14`，修复 11.x 的已知漏洞；`pip-audit` 扫描 0 命中。
 - Bandit 静态扫描无中/高危，低危提示集中在异常兜底和 `subprocess` 调用。
 
+### 安装脚本修订（2026-12-06）
+
+- `setup_windows.ps1` 新增 `-NonInteractive`：无人值守安装不再等待回车。
+- 新增 `-SkipProbe`；非交互或输入被重定向时，覆盖安装自动跳过 `--probe` 自检。
+- 自检失败改为黄色警告，不再无提示地继续；安装仍会完成。
+
 ## [3.0] - 2026-12-05
 
 - 定时任务改指固定启动器 `%LOCALAPPDATA%\DouyinSpark\launcher.py`。

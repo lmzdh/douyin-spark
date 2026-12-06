@@ -16,7 +16,7 @@ description: 在 Windows 上用本机抖音 PC 客户端，每天定时给指定
 
 ## 部署流程
 
-1. 跑 `scripts/setup_windows.ps1`（默认装到 `%USERPROFILE%\Desktop\抖音续火花`，可用 `-Dir` 指定）：它会把 `scripts/douyin_client.py` 复制过去、生成 `config.json`、装依赖、在桌面建三个快捷方式（演练 / 立即发送 / 设定时）
+1. 跑 `scripts/setup_windows.ps1`（默认装到 `%USERPROFILE%\Desktop\抖音续火花`，可用 `-Dir` 指定）：它会把 `scripts/douyin_client.py` 复制过去、生成 `config.json`、装依赖、在桌面建三个快捷方式（演练 / 立即发送 / 设定时）。无人值守部署加 `-NonInteractive`（不等待回车，并跳过覆盖安装时的自动 `--probe`）；只想跳过自动演练可加 `-SkipProbe`。
 2. 改部署目录里的 `config.json`：
    - `time`：每天几点（24 小时制 `"23:59"`）
    - `messages`：好友昵称（必须是抖音里显示的完整昵称）+ 要发的文字（只发文字/数字）

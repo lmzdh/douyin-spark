@@ -41,6 +41,18 @@ cd douyin-spark\scripts
 powershell -ExecutionPolicy Bypass -File setup_windows.ps1
 ```
 
+无人值守/自动化安装（不等待回车，并跳过覆盖安装时的自动演练）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup_windows.ps1 -NonInteractive
+```
+
+只想跳过自动演练、保留正常的“按回车关闭”：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup_windows.ps1 -SkipProbe
+```
+
 安装脚本会：
 
 - 检测 Python（低于 3.10 会明确报错）
@@ -48,6 +60,8 @@ powershell -ExecutionPolicy Bypass -File setup_windows.ps1
 - 默认安装到桌面 `抖音续火花` 文件夹（可用 `-Dir` 指定）
 - 生成 `config.json`
 - 在桌面创建三个快捷方式：`3_演练不发消息`、`4_设为每天定时`、`5_立即发送一次`
+
+> 覆盖安装/升级且安装目录里已有 `config.json` 时，脚本默认会先跑一次 `--probe` 自检（只输入不发送）。无人值守或输入被重定向时自动跳过；也可以显式加 `-SkipProbe` 跳过。自检失败只提示，不会阻断安装。
 
 ## 配置
 
