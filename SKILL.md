@@ -16,7 +16,7 @@ description: 在 Windows 上用本机抖音 PC 客户端，每天定时给指定
 
 ## 部署流程
 
-1. 跑 `scripts/setup_windows.ps1`（默认装到 `%USERPROFILE%\Desktop\抖音续火花`，可用 `-Dir` 指定）：它会把 `scripts/douyin_client.py` 复制过去、生成 `config.json`、装依赖、在桌面建三个快捷方式（演练 / 立即发送 / 设定时）。无人值守部署加 `-NonInteractive`（不等待回车，并跳过覆盖安装时的自动 `--probe`）；只想跳过自动演练可加 `-SkipProbe`。
+1. 跑 `scripts/setup_windows.ps1`（默认装到 `%USERPROFILE%\Desktop\抖音续火花`，可用 `-Dir` 指定）：它会把 `scripts/douyin_client.py` 复制过去、生成 `config.json`、装依赖、在桌面建五个快捷方式（演练 / 立即发送 / 设定时 / 暂停 / 恢复）。无人值守部署加 `-NonInteractive`（不等待回车，并跳过覆盖安装时的自动 `--probe`）；只想跳过自动演练可加 `-SkipProbe`。
 2. 改部署目录里的 `config.json`：
    - `time`：每天几点（24 小时制 `"23:59"`）
    - `messages`：好友昵称（必须是抖音里显示的完整昵称）+ 要发的文字（只发文字/数字）
@@ -26,7 +26,7 @@ description: 在 Windows 上用本机抖音 PC 客户端，每天定时给指定
 4. 真发一次：`py -3.12 douyin_client.py --once`
 5. 建定时任务：`py -3.12 douyin_client.py --install-task`。任务只指向固定启动器 `%LOCALAPPDATA%\DouyinSpark\launcher.py`（不会因为程序文件夹改名/挪位置而失效）；安装时会把脚本绝对路径写进 `install.json`，启动器优先读它，桌面被 OneDrive 重定向/程序装到 D 盘也能找到；失败隔 8 分钟自动重试一次；锁屏时每 5 分钟重试、最多等 3 小时；结果写 `launcher.log` / `last_result.txt`；同时关掉「电池时不启动」，开启「错过补跑」「唤醒计算机」，时限 6 小时
 
-命令行参数：`--probe` 只输入不发送；`--once` 真发一轮；`--force` 忽略 12 小时去重记录强制重发；`--install-task` / `--uninstall-task` 建/删计划任务。
+命令行参数：`--probe` 只输入不发送；`--once` 真发一轮；`--force` 忽略 12 小时去重记录强制重发；`--install-task` / `--uninstall-task` 建/删计划任务；`--pause`（一直暂停）、`--pause 7`（暂停 N 天）、`--pause-until 2026-12-22`、`--resume`、`--status` 管理暂停。
 
 ## 改脚本时必须保留的关键约束
 
@@ -47,6 +47,7 @@ description: 在 Windows 上用本机抖音 PC 客户端，每天定时给指定
 - **窗口位置会变**：从最小化还原、或刚最大化时，窗口还在动画里，UIA 给出的图标坐标会漂；先等 `window_rect` 连续两次一致，再开始点；每次点击前重新取一次元素位置，别复用旧坐标（旧版曾因此连点 8 次、整轮拖到 39.7 秒）。
 - **防重复发送**：`%LOCALAPPDATA%\DouyinSpark\sent.json` 记录每个好友最近一次发送时间和内容；12 小时内同昵称同内容直接跳过。重试只补失败的人，**绝不能整轮重发**。手动强制重发用 `--force`。
 - **单实例**：`main()` 里用 `CreateMutexW("Local\\DouyinSparkClient")` 抢锁，抢不到立即退出并写 `last_result`；两个进程同时操作界面会把消息发给错误的人。
+- **全局暂停**：`%LOCALAPPDATA%\DouyinSpark\pause.json` 是唯一开关。启动器 `main()` 在抢锁、找脚本之前先读它：暂停中直接 `return 0`，**不拉起客户端**；`until` 到点先自动改写为未暂停再继续。客户端的 `--pause/--resume/--status` 不依赖 `config.json`、也不受单实例锁影响；`--once/--probe` 属于手动操作，不读暂停。锁屏重试和失败重试每次都要重新读，不能只在入口读一次。
 - **锁屏/远程断开**：`OpenInputDesktop` 失败时退出码 75，启动器每 5 分钟重试、最多 3 小时；锁屏硬跑只会白跑（输入和截图都被安全桌面挡住）。
 - **多显示器/DPI**：截图统一走 `grab_rect()`（`ImageGrab.grab(all_screens=True)` + 虚拟桌面原点换算），不要直接用 `ImageGrab.grab(bbox=...)`，否则副屏负坐标会截出黑图；进程启动时用 `SetProcessDpiAwarenessContext(-4)`（Per-Monitor v2），旧 `SetProcessDPIAware()` 在多屏不同缩放下会点偏。
 

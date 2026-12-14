@@ -10,7 +10,8 @@
 - 按昵称找到好友，进入聊天页，清空输入框后输入文字，逐字核对一致才发送。
 - 发完一个退回消息列表，再处理下一个；结束后按开跑前的状态收尾：本来开着就最小化，程序拉起的就关闭。
 - 不依赖固定窗口坐标：UIA 元素查询优先，截图方差和本地 OCR 兜底。
-- v3.2：发送台账防重复、单实例锁、锁屏延后重试、多屏 / DPI、依赖锁定。
+- 稳定性：发送台账防重复、单实例锁、锁屏延后重试、多屏 / DPI、依赖锁定。
+- v3.3：全局暂停 / 恢复；暂停期间定时任务直接跳过，不打开抖音；支持暂停 N 天或到指定日期自动恢复。
 
 ## 工作原理
 
@@ -59,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File setup_windows.ps1 -SkipProbe
 - 按 `scripts/requirements.txt` 安装锁定版本的依赖
 - 默认安装到桌面 `抖音续火花` 文件夹（可用 `-Dir` 指定）
 - 生成 `config.json`
-- 在桌面创建三个快捷方式：`3_演练不发消息`、`4_设为每天定时`、`5_立即发送一次`
+- 在桌面创建五个快捷方式：`3_演练不发消息`、`4_设为每天定时`、`5_立即发送一次`、`6_暂停自动发送`、`7_恢复自动发送`
 
 > 覆盖安装/升级且安装目录里已有 `config.json` 时，脚本默认会先跑一次 `--probe` 自检（只输入不发送）。无人值守或输入被重定向时自动跳过；也可以显式加 `-SkipProbe` 跳过。自检失败只提示，不会阻断安装。
 
@@ -112,12 +113,27 @@ py -3.12 douyin_client.py --once
 py -3.12 douyin_client.py --install-task
 ```
 
-也可以直接双击安装脚本生成的三个快捷方式。命令行参数：
+### 暂停 / 恢复
+
+临时不想发（出差、考试、旅游），不用删除计划任务：
+
+```powershell
+py -3.12 douyin_client.py --pause            # 一直暂停
+py -3.12 douyin_client.py --pause 7          # 暂停 7 天，到点自动恢复
+py -3.12 douyin_client.py --pause-until 2026-12-22
+py -3.12 douyin_client.py --status           # 查看当前状态
+py -3.12 douyin_client.py --resume           # 立即恢复
+```
+
+也可以双击「6_暂停自动发送」「7_恢复自动发送」。暂停只拦定时任务，手动演练 / 立即发送不受影响；正在跑的那一轮不会被打断。
+
+也可以直接双击安装脚本生成的快捷方式。命令行参数：
 
 - `--probe`：只输入不发送（演练）
 - `--once`：真发一轮
 - `--force`：忽略 12 小时去重记录强制重发
 - `--install-task` / `--uninstall-task`：建/删计划任务
+- `--pause [天数]` / `--pause-until 日期` / `--resume` / `--status`：暂停、恢复、查看暂停状态
 
 ## 项目结构
 
@@ -139,22 +155,23 @@ douyin-spark/
 ├─ references/
 │  └─ troubleshooting.md
 ├─ docs/
-│  ├─ 使用说明_v3.2.0.txt
-│  ├─ 使用说明_v3.2.0.pdf
-│  └─ release-notes-v3.2.0.md
+│  ├─ 使用说明_v3.3.0.txt
+│  ├─ 使用说明_v3.3.0.pdf
+│  └─ release-notes-v3.3.0.md
 └─ release/
-   └─ 抖音续火花-v3.2.0.zip
+   └─ 抖音续火花-v3.3.0.zip
 ```
 
-`release/` 里的 zip 是完整包（源码 + 文档），方便不想用 git 的人直接下载；压缩包内不再包含 `release/` 自身。
+`release/` 里的 zip 是完整包（源码 + 文档），方便不想用 git 的人直接下载；压缩包内不再包含 `release/` 自身。仓库只保留当前版本的说明书和安装包，历史版本可在 git 历史中查看。
 
 ## 日志与排障
 
 - 当天日志：安装目录 `logs\YYYY-MM-DD-client.log`
 - 最近一次结果：`%LOCALAPPDATA%\DouyinSpark\last_result.txt`
 - 定时任务日志：`%LOCALAPPDATA%\DouyinSpark\launcher.log`
+- 暂停状态：`%LOCALAPPDATA%\DouyinSpark\pause.json`
 - 详细排障：[references/troubleshooting.md](references/troubleshooting.md)
-- 完整说明：[docs/使用说明_v3.2.0.txt](docs/使用说明_v3.2.0.txt) / [PDF](docs/使用说明_v3.2.0.pdf)
+- 完整说明：[docs/使用说明_v3.3.0.txt](docs/使用说明_v3.3.0.txt) / [PDF](docs/使用说明_v3.3.0.pdf)
 
 ## 隐私与合规
 

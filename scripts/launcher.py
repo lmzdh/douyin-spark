@@ -28,6 +28,7 @@ APP_DIR.mkdir(parents=True, exist_ok=True)
 LOG_PATH = APP_DIR / "launcher.log"
 RESULT_PATH = APP_DIR / "last_result.txt"
 INSTALL_INFO = APP_DIR / "install.json"
+PAUSE_PATH = APP_DIR / "pause.json"   # 全局暂停开关（暂停时连客户端都不拉起）
 
 RETRY_WAIT_SECONDS = 8 * 60       # 普通失败后隔 8 分钟再试一次
 RUN_TIMEOUT_SECONDS = 30 * 60     # 单次最长跑 30 分钟，防止卡死占着任务
@@ -65,6 +66,46 @@ def write_result(ok: bool, note: str) -> None:
         )
     except Exception:
         pass
+
+
+def pause_state() -> tuple[bool, str]:
+    """读全局暂停开关。返回 (是否暂停中, 人话说明)。
+
+    - 暂停文件不存在 / 已恢复 → (False, "")
+    - 设了恢复时间且已到点 → 自动清除暂停，返回 (False, "")
+    - 长期暂停 → (True, "长期暂停（未设置恢复时间）")
+    """
+    try:
+        data = json.loads(PAUSE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return False, ""
+    if not data.get("paused"):
+        return False, ""
+    until = data.get("until")
+    if until:
+        try:
+            dt = datetime.fromisoformat(str(until))
+        except Exception:
+            return True, f"暂停到 {until}"
+        if datetime.now() >= dt:
+            try:
+                data["paused"] = False
+                data["resumed_at"] = datetime.now().isoformat(timespec="seconds")
+                data["resumed_reason"] = "到期自动恢复"
+                PAUSE_PATH.write_text(
+                    json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except Exception:
+                pass
+            log(f"暂停已到期（{until}），自动恢复")
+            return False, ""
+        mins = max(int((dt - datetime.now()).total_seconds() // 60), 1)
+        if mins >= 60:
+            left = f"还剩约 {mins // 60} 小时 {mins % 60} 分钟"
+        else:
+            left = f"还剩约 {mins} 分钟"
+        return True, f"暂停到 {dt:%Y-%m-%d %H:%M}，{left}"
+    return True, "长期暂停（未设置恢复时间）"
 
 
 def acquire_mutex() -> bool:
@@ -191,6 +232,13 @@ def main() -> int:
         write_result(False, "Python 版本过低")
         return 3
 
+    # 全局暂停：到点连客户端都不拉起，不点鼠标、不动抖音。
+    paused, why = pause_state()
+    if paused:
+        log(f"已暂停，跳过本次：{why}")
+        write_result(True, f"已暂停，跳过本次（{why}）")
+        return 0
+
     if not acquire_mutex():
         log("已有一个启动器在运行，本次退出")
         return 0
@@ -212,6 +260,11 @@ def main() -> int:
     if code == 75 and real_send:
         t_lock = time.time()
         while code == 75 and time.time() - t_lock < LOCK_MAX_SECONDS:
+            paused, why = pause_state()
+            if paused:
+                log(f"锁屏重试期间进入暂停状态，停止重试：{why}")
+                write_result(True, f"已暂停，停止重试（{why}）")
+                return 0
             left = int((LOCK_MAX_SECONDS - (time.time() - t_lock)) // 60)
             log(f"锁屏中，{LOCK_RETRY_SECONDS // 60} 分钟后再试（最多再等 {left} 分钟）")
             time.sleep(LOCK_RETRY_SECONDS)
@@ -224,6 +277,11 @@ def main() -> int:
     if code != 0 and code != 75 and real_send:
         log(f"第一次没成功，{RETRY_WAIT_SECONDS // 60} 分钟后再试一次")
         time.sleep(RETRY_WAIT_SECONDS)
+        paused, why = pause_state()
+        if paused:
+            log(f"等待重试期间进入暂停状态，放弃重试：{why}")
+            write_result(True, f"已暂停，放弃重试（{why}）")
+            return 0
         code = run_script(script, extra, "重试")
 
     ok = code == 0

@@ -14,6 +14,10 @@
     py -3.12 douyin_client.py --once           # 真正发送一轮
     py -3.12 douyin_client.py --install-task   # 设为每天定时
     py -3.12 douyin_client.py --uninstall-task # 取消定时
+    py -3.12 douyin_client.py --pause 7        # 暂停 7 天（不带数字 = 一直暂停）
+    py -3.12 douyin_client.py --pause-until 2026-12-22  # 暂停到某天自动恢复
+    py -3.12 douyin_client.py --resume         # 恢复每天自动发送
+    py -3.12 douyin_client.py --status         # 查看当前是否暂停
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ import argparse
 import ctypes
 import json
 import logging
+import math
 import os
 import random
 import subprocess
@@ -29,7 +34,7 @@ import sys
 import threading
 import time
 from ctypes import wintypes as wt
-from datetime import datetime
+from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -47,8 +52,9 @@ STATE_DIR = APP_DIR / "state"
 SENT_PATH = APP_DIR / "sent.json"     # 谁最近发过，重试时跳过，防止重复发消息
 DEDUPE_HOURS = 12                     # 12 小时内发过的人不再重发（跨午夜重试也不会重复）
 INSTALL_INFO = APP_DIR / "install.json"
+PAUSE_PATH = APP_DIR / "pause.json"   # 全局暂停开关：定时任务到点先看它，暂停中直接跳过
 
-__version__ = "3.2.0"
+__version__ = "3.3.0"
 
 u32 = ctypes.windll.user32
 k32 = ctypes.windll.kernel32
@@ -249,6 +255,109 @@ def mark_sent(nick: str, text: str) -> None:
 def load_config() -> dict:
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+# ---------------------------------------------------------------- 暂停 / 恢复
+# 暂停状态放固定目录（%LOCALAPPDATA%\DouyinSpark\pause.json）：
+# 程序文件夹改名、重装、覆盖升级都不会把暂停状态弄丢。
+def _write_pause(paused: bool, until: datetime | None, reason: str) -> None:
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    data = {
+        "paused": paused,
+        "until": until.isoformat(timespec="seconds") if until else None,
+        "reason": reason,
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    tmp = PAUSE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, PAUSE_PATH)               # 原子替换，断电也不会写出半个文件
+
+
+def read_pause() -> dict | None:
+    """返回仍然有效的暂停信息；到期的暂停会自动清除并返回 None。"""
+    try:
+        data = json.loads(PAUSE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not data.get("paused"):
+        return None
+    until = data.get("until")
+    if until:
+        try:
+            if datetime.now() >= datetime.fromisoformat(str(until)):
+                _write_pause(False, None, "暂停到期，自动恢复")
+                logging.info("暂停已到期（%s），自动恢复", until)
+                return None
+        except Exception:
+            pass
+    return data
+
+
+def pause_status_text() -> str:
+    data = read_pause()
+    if not data:
+        return "当前状态：正常（未暂停），每天到点会自动发送。"
+    until = data.get("until")
+    if until:
+        try:
+            dt = datetime.fromisoformat(str(until))
+            mins = max(int((dt - datetime.now()).total_seconds() // 60), 1)
+            if mins >= 60:
+                left = f"还剩约 {mins // 60} 小时 {mins % 60} 分钟"
+            else:
+                left = f"还剩约 {mins} 分钟"
+            return (
+                f"当前状态：已暂停\n"
+                f"恢复时间：{dt:%Y-%m-%d %H:%M}（{left}）\n"
+                f"暂停原因：{data.get('reason') or '未注明'}\n"
+                f"恢复方法：双击「7_恢复自动发送」，或运行 --resume"
+            )
+        except Exception:
+            pass
+    return (
+        f"当前状态：已暂停（长期，未设置恢复时间）\n"
+        f"暂停原因：{data.get('reason') or '未注明'}\n"
+        f"恢复方法：双击「7_恢复自动发送」，或运行 --resume"
+    )
+
+
+def do_pause(days: str) -> None:
+    try:
+        n = float(str(days).replace("天", "").strip())
+    except Exception:
+        n = 0
+    if not math.isfinite(n):
+        n = 0                                  # --pause 不带天数时是 inf → 长期暂停
+    n = min(n, 3650)
+    if n > 0:
+        until = datetime.now() + timedelta(days=n)
+        _write_pause(True, until, f"手动暂停 {n:g} 天")
+        print(f"✅ 已暂停每天的自动发送，到 {until:%Y-%m-%d %H:%M} 自动恢复。")
+    else:
+        _write_pause(True, None, "手动暂停（未设置恢复时间）")
+        print("✅ 已暂停每天的自动发送，直到你手动恢复。")
+    print("   暂停只拦定时任务；「3_演练不发消息」「5_立即发送一次」仍可手动使用。")
+
+
+def do_pause_until(text: str) -> None:
+    raw = str(text).strip().replace("/", "-")
+    dt = None
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(raw, fmt)
+            break
+        except ValueError:
+            continue
+    if dt is None:
+        print("❌ 日期格式不对。示例：--pause-until 2026-12-22 或 --pause-until \"2026-12-22 08:00\"")
+        return
+    _write_pause(True, dt, f"暂停到 {dt:%Y-%m-%d %H:%M}")
+    print(f"✅ 已暂停每天的自动发送，到 {dt:%Y-%m-%d %H:%M} 自动恢复。")
+
+
+def do_resume() -> None:
+    _write_pause(False, None, "手动恢复")
+    print("✅ 已恢复每天的自动发送，下一个定时点会正常执行。")
 
 
 def maybe_pause() -> None:
@@ -1730,23 +1839,53 @@ def uninstall_task(cfg: dict) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="抖音客户端版续火花（看图操作）")
+    ap = argparse.ArgumentParser(description="抖音客户端版续火花（看图操作）", allow_abbrev=False)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--probe", action="store_true", help="只输入不发送，验证界面")
     g.add_argument("--once", action="store_true", help="真正发送一轮")
     g.add_argument("--install-task", action="store_true", help="设为每天定时")
     g.add_argument("--uninstall-task", action="store_true", help="取消每天定时")
+    g.add_argument("--pause", nargs="?", const="inf", metavar="DAYS",
+                   help="暂停每天的自动发送；可带天数（--pause 7），不带天数 = 一直暂停")
+    g.add_argument("--pause-until", metavar="DATE",
+                   help="暂停到某天自动恢复，如 --pause-until 2026-12-22")
+    g.add_argument("--resume", action="store_true", help="恢复每天的自动发送")
+    g.add_argument("--status", action="store_true", help="查看当前是否暂停")
     ap.add_argument("--force", action="store_true",
                     help=f"忽略“{DEDUPE_HOURS} 小时内已发过”的记录，强制再发一次")
     args = ap.parse_args()
 
     setup_logging()
     logging.info("抖音续火花 v%s 启动", __version__)
+
+    # 暂停/恢复/状态：不依赖 config.json，也不受单实例锁影响，
+    # 程序正在跑的时候也能随时暂停“以后的定时任务”。
+    if args.status:
+        print(pause_status_text())
+        maybe_pause()
+        return
+    if args.pause is not None:
+        do_pause(args.pause)
+        maybe_pause()
+        return
+    if args.pause_until:
+        do_pause_until(args.pause_until)
+        maybe_pause()
+        return
+    if args.resume:
+        do_resume()
+        maybe_pause()
+        return
+
     t_boot = time.time()
     # OCR 引擎在后台先加载好，真正要识别时就不用现等那 1~2 秒
     threading.Thread(target=warm_ocr, daemon=True).start()
     cfg = load_config()
     logging.info("参数解析完成，用时 %.1f 秒", time.time() - t_boot)
+    paused = read_pause()
+    if paused:
+        logging.info("当前处于暂停状态（%s）：定时任务会被跳过，本次手动执行照常",
+                     paused.get("reason") or "未注明")
     if args.install_task:
         install_task(cfg)
         maybe_pause()

@@ -145,7 +145,9 @@ $shell = New-Object -ComObject WScript.Shell
 $items = @(
     @{ Name = "3_演练不发消息.lnk"; Arg = "--probe" },
     @{ Name = "4_设为每天定时.lnk"; Arg = "--install-task" },
-    @{ Name = "5_立即发送一次.lnk"; Arg = "--once" }
+    @{ Name = "5_立即发送一次.lnk"; Arg = "--once" },
+    @{ Name = "6_暂停自动发送.lnk"; Arg = "--pause" },
+    @{ Name = "7_恢复自动发送.lnk"; Arg = "--resume" }
 )
 foreach ($it in $items) {
     $lnkPath = Join-Path $ShortcutDir $it.Name
@@ -165,5 +167,7 @@ Write-Host "1) 打开 $cfg，把好友昵称和发送时间改成你自己的（
 Write-Host "2) 双击「3_演练不发消息」确认一遍——只在输入框里打字，不会发出去"
 Write-Host "3) 日志出现「本轮结束，全部成功」后，双击「5_立即发送一次」真发一次"
 Write-Host "4) 双击「4_设为每天定时」注册每天自动发送"
+Write-Host "5) 要停几天：双击「6_暂停自动发送」（默认一直暂停）；恢复双击「7_恢复自动发送」"
+Write-Host "   想暂停固定天数：py -3.12 douyin_client.py --pause 7，或 --pause-until 2026-12-22"
 Write-Host ""
 Pause-IfInteractive
