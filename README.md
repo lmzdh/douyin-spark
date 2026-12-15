@@ -12,6 +12,7 @@
 - 不依赖固定窗口坐标：UIA 元素查询优先，截图方差和本地 OCR 兜底。
 - 稳定性：发送台账防重复、单实例锁、锁屏延后重试、多屏 / DPI、依赖锁定。
 - v3.3：全局暂停 / 恢复；暂停期间定时任务直接跳过，不打开抖音；支持暂停 N 天或到指定日期自动恢复。
+- v3.3.1：修复演练 / 发送时反复输入删除；输入校验改为全量 Text 元素，演练只输入一次；单好友演练提速约一半。
 
 ## 工作原理
 
@@ -155,11 +156,11 @@ douyin-spark/
 ├─ references/
 │  └─ troubleshooting.md
 ├─ docs/
-│  ├─ 使用说明_v3.3.0.txt
-│  ├─ 使用说明_v3.3.0.pdf
-│  └─ release-notes-v3.3.0.md
+│  ├─ 使用说明_v3.3.1.txt
+│  ├─ 使用说明_v3.3.1.pdf
+│  └─ release-notes-v3.3.1.md
 └─ release/
-   └─ 抖音续火花-v3.3.0.zip
+   └─ 抖音续火花-v3.3.1.zip
 ```
 
 `release/` 里的 zip 是完整包（源码 + 文档），方便不想用 git 的人直接下载；压缩包内不再包含 `release/` 自身。仓库只保留当前版本的说明书和安装包，历史版本可在 git 历史中查看。
@@ -171,7 +172,7 @@ douyin-spark/
 - 定时任务日志：`%LOCALAPPDATA%\DouyinSpark\launcher.log`
 - 暂停状态：`%LOCALAPPDATA%\DouyinSpark\pause.json`
 - 详细排障：[references/troubleshooting.md](references/troubleshooting.md)
-- 完整说明：[docs/使用说明_v3.3.0.txt](docs/使用说明_v3.3.0.txt) / [PDF](docs/使用说明_v3.3.0.pdf)
+- 完整说明：[docs/使用说明_v3.3.1.txt](docs/使用说明_v3.3.1.txt) / [PDF](docs/使用说明_v3.3.1.pdf)
 
 ## 隐私与合规
 

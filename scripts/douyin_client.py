@@ -54,7 +54,7 @@ DEDUPE_HOURS = 12                     # 12 小时内发过的人不再重发（�
 INSTALL_INFO = APP_DIR / "install.json"
 PAUSE_PATH = APP_DIR / "pause.json"   # 全局暂停开关：定时任务到点先看它，暂停中直接跳过
 
-__version__ = "3.3.0"
+__version__ = "3.3.1"
 
 u32 = ctypes.windll.user32
 k32 = ctypes.windll.kernel32
@@ -399,9 +399,9 @@ def paste_text(text: str) -> None:
     except Exception:
         pass
     pyperclip.copy(text)
-    time.sleep(0.12)
+    time.sleep(0.08)
     hotkey(VK_CTRL, VK_V)
-    time.sleep(0.35)
+    time.sleep(0.22)
     if old is not None:
         try:
             pyperclip.copy(old)
@@ -865,8 +865,8 @@ def close_douyin(h: int) -> None:
     except Exception:
         pass
     t0 = time.time()
-    while time.time() - t0 < 3.0:
-        time.sleep(0.3)
+    while time.time() - t0 < 1.6:
+        time.sleep(0.2)
         if not douyin_running():
             logging.info("抖音已关闭")
             return
@@ -1510,16 +1510,44 @@ def _placeholder(h: int) -> Line | None:
         return None
 
 
-def input_text_is(h: int, text: str) -> bool:
-    """输入框里现在是不是正好这段文字（抖音会把输入内容暴露成一个同名元素）。"""
+def input_text_is(h: int, text: str, anchor: Line | None = None) -> bool:
+    """输入框里现在是不是正好这段文字。
+    抖音会把输入内容暴露成一个 Text 元素（同一段文字在历史消息里也会出现），
+    所以不能只按名字取前几个，必须把范围收紧到输入框那一行再比对。"""
     l, t, r, b = window_rect(h)
-    for e in ui_find(h, text, max_n=6):
+    target = (text or "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").strip()
+    if not target:
+        return False
+
+    if anchor is not None:
+        top, bottom = anchor.y1 - 90, anchor.y2 + 40
+        left, right = anchor.x1 - 120, r - 300
+    else:
+        top, bottom = b - 280, b
+        left, right = r - 720, r
+
+    def hit(e) -> bool:
         try:
             rr = e.rectangle()
-            if rr.bottom > b - 280 and rr.left > r - 720:
-                return True
+            name = (e.window_text() or "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").strip()
         except Exception:
-            continue
+            return False
+        return name == target and top <= rr.top and rr.bottom <= bottom and left <= rr.left <= right
+
+    # 精确 Text 查询：不带 max_n，避免历史消息一多就把输入框那一条截掉。
+    try:
+        for e in ui_window(h).descendants(control_type="Text", title=text):
+            if hit(e):
+                return True
+    except Exception:
+        pass
+    # 兜底：有些版本会把输入内容包在 Group 里，名字尾部带零宽字符。
+    try:
+        for e in ui_window(h).descendants(control_type="Group", title=text + "\u200b"):
+            if hit(e):
+                return True
+    except Exception:
+        pass
     return False
 
 
@@ -1535,19 +1563,23 @@ def input_point(h: int, ph: Line | None = None) -> tuple[int, int]:
     return min(x, r - 300), y       # 兜底：离窗口右边至少留 300px，绝不会碰到文件夹图标
 
 
-def clear_input(h: int, budget: float = 1.0, ph: Line | None = None) -> bool:
-    """把输入框清空，并等到「发送消息」占位重新出现。"""
+def clear_input(h: int, budget: float = 1.0, ph: Line | None = None,
+                click_first: bool = True) -> bool:
+    """把输入框清空，并等到「发送消息」占位重新出现。
+    刚输入完、焦点还在框里时传 click_first=False，省掉一次点击和等待。"""
     for _ in range(2):
-        x, y = input_point(h, ph or _placeholder(h))
-        click(x, y)
-        time.sleep(0.2)
+        if click_first:
+            x, y = input_point(h, ph or _placeholder(h))
+            click(x, y)
+            time.sleep(0.12)
         hotkey(VK_CTRL, VK_A)
-        time.sleep(0.12)
+        time.sleep(0.08)
         key(0x2E)
         if wait_for(lambda: _placeholder(h), timeout=budget, step=0.08):
             return True
         ph = None                     # 没成功就换个落点再来一次
-        time.sleep(0.15)
+        click_first = True
+        time.sleep(0.12)
     return False
 
 
@@ -1600,8 +1632,10 @@ def send_message(h: int, nickname: str, text: str, dry_run: bool) -> str:
         return "failed"
 
     ok = False
-    time.sleep(0.3)          # 刚进聊天页时输入框还在挂载，稍等一下再点，避免点了没反应
-    for attempt in range(3):
+    attempts = 1 if dry_run else 3       # 演练只输入一次：通过就退出，失败也不重复打字
+    t_verify = time.time()
+    time.sleep(0.1)          # 输入框刚挂载好，稍微让它稳定一下
+    for attempt in range(attempts):
         if attempt:
             logging.info("输入框内容不对，重试（第 %d 次）", attempt + 1)
             if _placeholder(h) is None:       # 框里有东西（可能只进了一半），先清掉
@@ -1616,24 +1650,25 @@ def send_message(h: int, nickname: str, text: str, dry_run: bool) -> str:
         elif attempt == 2:
             x = min(x + 120, window_rect(h)[2] - 420)
         click(x, y)
-        time.sleep(0.25 if attempt == 0 else 0.3)
+        time.sleep(0.14 if attempt == 0 else 0.18)
         if not ensure_foreground(h):      # 点完再确认一次，防止焦点漂到别的窗口
             continue
         paste_text(text)
-        # 校验：占位消失 + 框里正好是这段文字（给它最多 1 秒把字渲染出来）
-        ok = wait_for(lambda: _placeholder(h) is None and input_text_is(h, text),
-                      timeout=1.0, step=0.1)
+        # 校验：占位消失 + 输入框那一行正好是这段文字（最多等 0.8 秒）
+        ok = wait_for(lambda: _placeholder(h) is None and input_text_is(h, text, ph),
+                      timeout=0.8, step=0.05)
         if ok:
             break
 
     if not ok:
-        logging.warning("输入框里不是设定的文字，本次不发")
+        logging.warning("输入框里不是设定的文字，本次%s", "演练结束" if dry_run else "不发")
         clear_input(h)
         return "failed"
 
     if dry_run:
-        clear_input(h)
-        logging.info("演练通过：输入框里正是「%s」，已清空，未发送", text)
+        clear_input(h, click_first=False)
+        logging.info("演练通过：输入框里正是「%s」，已清空，未发送（校验 %.2f 秒）",
+                     text, time.time() - t_verify)
         return "ok"
 
     key(VK_RETURN)
@@ -1718,6 +1753,7 @@ def run_once(cfg: dict, dry_run: bool = False,
             nick = str(item.get("nickname", "")).strip()
             text = str(item.get("text", ""))
             logging.info("处理好友：%s", nick)
+            t_friend = time.time()
             try:
                 if not open_chat(h, nick):
                     failed.append(f"{nick}（找不到会话）")
@@ -1733,6 +1769,7 @@ def run_once(cfg: dict, dry_run: bool = False,
                     if not dry_run:
                         mark_sent(nick, text)   # 发一个记一个，中途崩溃也不会重复
                 last_nick = nick
+                logging.info("「%s」处理完成，用时 %.2f 秒", nick, time.time() - t_friend)
             except Exception as exc:
                 failed.append(f"{nick}（异常）")
                 logging.exception("给 %s 发送出错：%s", nick, exc)
