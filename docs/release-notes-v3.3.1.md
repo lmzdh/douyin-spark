@@ -42,8 +42,9 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 
 ## 文件
 
-- `抖音续火花-v3.3.1.zip`：完整包（源码 + 文档）
-- `使用说明_v3.3.1.pdf`：排版版使用说明
+- `抖音续火花-v3.3.1.zip`：完整包（源码 + 文档）；GitHub Release 附件名为 `douyin-spark-v3.3.1.zip`
+- `使用说明_v3.3.1.pdf`：排版版使用说明；GitHub Release 附件名为 `douyin-spark-manual-v3.3.1.pdf`
+- 附件 SHA256 见 Release 正文「附件校验」一节
 
 ## 仓库清理
 
