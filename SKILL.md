@@ -42,7 +42,7 @@ description: 在 Windows 上用本机抖音 PC 客户端，每天定时给指定
 - **「消息」是个开关，绝不能连点**：面板弹出来但列表还在「私信加载中」时再点一下，面板会被关掉；接着按旧坐标点好友就会点进视频页（表现为「打不开消息面板」+ 整页视频）。`open_panel()` 的规矩：点前确认面板确实关着、**正在加载（元素名含「加载中」）就只等不再点**、每次点击最多等 1.1 秒没反应才补点（抖音启动后前 5 秒的点击会被系统忽略，补点是正常的）；一旦发现进了视频页立即 `back_from_video()` 按 Esc 退回。
 - **判断面板状态不能用 `descendants(title_re=...)`**：这版 pywinauto 会抛 `build_condition() got an unexpected keyword argument 'title_re'`，异常被吞掉就会永远判成“没在加载”。只能按元素名子串匹配，并加 0.5 秒缓存，避免轮询时反复扫整棵 UIA 树。
 - **最小化时读不到界面元素**：Chromium 会把无障碍树挂起，必须先 `ShowWindow(SW_RESTORE)` 还原再查；但程序自己刚拉起的窗口不能碰（那会儿先冒出来的是无标题空壳，Show 出来就是个黑框）。开跑前的状态（是否最小化）要在 `find_window()` 之前记下来。
-- **收尾**：先退回消息列表（必要时滚到顶部）；开跑前抖音本来就在 → 最小化；开跑前抖音没开、由 `find_window()` 拉起来的 → `close_douyin()` 关掉（先 WM_CLOSE，3 秒不走再 taskkill 进程树）。
+- **收尾**：先退回消息列表（必要时滚到顶部）；开跑前抖音本来就在 → 最小化；开跑前抖音没开、由 `find_window()` 拉起来的 → `close_douyin()` 关掉（先 WM_CLOSE，1.6 秒不走再 taskkill 进程树）。
 - **会话列表是虚拟滚动**：只有渲染出来、落在可见区域的行才能点，找不到就滚回顶部再逐段下翻。
 - **性能**：状态判断优先 UIA 界面元素查询（0.02~0.3 秒），其次截图方差（10 毫秒），OCR 只用于兜底且延迟加载 + 后台预热；不要用固定 sleep 等待，改成轮询到就继续。进程查询用 Toolhelp 快照（约 6 毫秒），不要每次 `tasklist`。判断“在不在视频页”也要 UIA 优先，别让冷启动去等 OCR。
 - **窗口位置会变**：从最小化还原、或刚最大化时，窗口还在动画里，UIA 给出的图标坐标会漂；先等 `window_rect` 连续两次一致，再开始点；每次点击前重新取一次元素位置，别复用旧坐标（旧版曾因此连点 8 次、整轮拖到 39.7 秒）。
@@ -50,7 +50,7 @@ description: 在 Windows 上用本机抖音 PC 客户端，每天定时给指定
 - **单实例**：`main()` 里用 `CreateMutexW("Local\\DouyinSparkClient")` 抢锁，抢不到立即退出并写 `last_result`；两个进程同时操作界面会把消息发给错误的人。
 - **全局暂停**：`%LOCALAPPDATA%\DouyinSpark\pause.json` 是唯一开关。启动器 `main()` 在抢锁、找脚本之前先读它：暂停中直接 `return 0`，**不拉起客户端**；`until` 到点先自动改写为未暂停再继续。客户端的 `--pause/--resume/--status` 不依赖 `config.json`、也不受单实例锁影响；`--once/--probe` 属于手动操作，不读暂停。锁屏重试和失败重试每次都要重新读，不能只在入口读一次。
 - **锁屏/远程断开**：`OpenInputDesktop` 失败时退出码 75，启动器每 5 分钟重试、最多 3 小时；锁屏硬跑只会白跑（输入和截图都被安全桌面挡住）。
-- **退出码不能被吞**：`main()` 返回 int（0 = 成功，2 = 有失败项，75 = 锁屏延后），入口 `_entry()` 统一换算：`SystemExit(整数)` 原样用，`SystemExit(字符串)` 和普通异常记退出码 1，最后 `sys.exit(code)`。绝不能写成 `except SystemExit` 接住却不重抛（v3.2.0 ~ v3.3.1 就是这样，进程永远以 0 退出，启动器把失败当成功，8 分钟重试和锁屏 5 分钟重试从来没触发过）。
+- **退出码不能被吞**：`main()` 返回 int（0 = 成功，2 = 有失败项，75 = 锁屏延后），入口 `_entry()` 统一换算：`SystemExit(整数)` 原样用，`SystemExit(字符串)` 和普通异常记退出码 1，最后 `sys.exit(code)`。绝不能写成 `except SystemExit` 接住却不重抛（v3.2.0 ~ v3.3.1 就是这样，进程永远以 0 退出，启动器把失败当成功，8 分钟重试和锁屏 5 分钟重试从来没触发过）。异常中止（包括 `find_window()` 抛出的 `SystemExit("...")`）要同时写进 `last_result.txt` 的摘要，不能只留「失败 未执行」。
 - **多显示器/DPI**：截图统一走 `grab_rect()`（`ImageGrab.grab(all_screens=True)` + 虚拟桌面原点换算），不要直接用 `ImageGrab.grab(bbox=...)`，否则副屏负坐标会截出黑图；进程启动时用 `SetProcessDpiAwarenessContext(-4)`（Per-Monitor v2），旧 `SetProcessDPIAware()` 在多屏不同缩放下会点偏。
 
 ## 排障

@@ -48,13 +48,12 @@ CONFIG_PATH = BASE / "config.json"
 LOG_DIR = BASE / "logs"
 # 固定目录：程序文件夹被改名/挪走，日志和运行结果也不会丢，定时任务也靠这里找程序
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DouyinSpark"
-STATE_DIR = APP_DIR / "state"
 SENT_PATH = APP_DIR / "sent.json"     # 谁最近发过，重试时跳过，防止重复发消息
 DEDUPE_HOURS = 12                     # 12 小时内发过的人不再重发（跨午夜重试也不会重复）
 INSTALL_INFO = APP_DIR / "install.json"
 PAUSE_PATH = APP_DIR / "pause.json"   # 全局暂停开关：定时任务到点先看它，暂停中直接跳过
 
-__version__ = "3.3.2"
+__version__ = "3.3.3"
 
 u32 = ctypes.windll.user32
 k32 = ctypes.windll.kernel32
@@ -244,7 +243,7 @@ def mark_sent(nick: str, text: str) -> None:
     data = _load_sent()
     data[nick] = {"at": datetime.now().isoformat(timespec="seconds"), "text": text}
     try:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        APP_DIR.mkdir(parents=True, exist_ok=True)
         tmp = SENT_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, SENT_PATH)                # 原子替换，崩溃也不会写坏台账
@@ -853,7 +852,7 @@ def douyin_running() -> bool:
 
 
 def close_douyin(h: int) -> None:
-    """把抖音彻底关掉：先礼貌关窗口，3 秒还不走就直接结束进程树。"""
+    """把抖音彻底关掉：先礼貌关窗口，1.6 秒还不走就直接结束进程树。"""
     if not douyin_running():
         logging.info("抖音已关闭")
         return
@@ -902,31 +901,6 @@ class Line:
         return f"<{self.text!r} ({self.x1},{self.y1})-({self.x2},{self.y2})>"
 
 
-def shot(h: int, right_width: int | None = None):
-    """截取窗口（可只截右侧一竖条），返回 (图片, 原图左上角坐标)。"""
-    l, t, r, b = window_rect(h)
-    if right_width:
-        l = max(l, r - right_width)
-    img = grab_rect(l, t, r, b)
-    return img, (l, t)
-
-
-def read_screen(h: int, right_width: int | None = None) -> list[Line]:
-    """截图并识别所有文字，坐标已换算成屏幕坐标。"""
-    img, (ox, oy) = shot(h, right_width)
-    res, _ = ocr_engine()(np.array(img))
-    lines = []
-    for box, text, _score in (res or []):
-        xs = [p[0] for p in box]
-        ys = [p[1] for p in box]
-        lines.append(Line(
-            str(text).strip(),
-            int(min(xs)) + ox, int(min(ys)) + oy,
-            int(max(xs)) + ox, int(max(ys)) + oy,
-        ))
-    return lines
-
-
 OCR_SCALE = 0.8          # 识别前把图缩小一点，速度明显更快，中文标签仍能认准
 
 
@@ -957,18 +931,6 @@ def read_head(h: int, height: int = 250) -> list[Line]:
     """面板顶部一小块：标题、搜索框、聊天标题（占屏幕面积很小，识别快）。"""
     l, t, r, b = window_rect(h)
     return _grab(h, r - 640, t, r, t + height)
-
-
-def read_foot(h: int, height: int = 300) -> list[Line]:
-    """面板底部一小块：输入框「发送消息」占位、发送按钮。"""
-    l, t, r, b = window_rect(h)
-    return _grab(h, r - 640, b - height, r, b)
-
-
-def read_panel(h: int) -> list[Line]:
-    """整个右侧面板（会话列表逐行扫的时候用）。"""
-    l, t, r, b = window_rect(h)
-    return _grab(h, r - 660, t, r, b)
 
 
 def read_icons(h: int) -> list[Line]:
@@ -1007,22 +969,6 @@ def pick(lines: list[Line], text: str, min_y: int = 0, max_y: int = 10 ** 9,
         return None
     cands.sort(key=lambda l: l.cy)
     return cands[0]
-
-
-def panel_left(lines: list[Line], win_right: int) -> int:
-    """消息面板的左边界：用面板里的「搜索」或标题「消息」推出来。"""
-    for ln in lines:
-        if ln.text in ("Q搜索", "搜索") and ln.x1 > win_right - 700:
-            return ln.x1 - 130
-    for ln in lines:
-        if ln.text == "消息" and ln.x1 > win_right - 700:
-            return ln.x1 - 100
-    return win_right - 560
-
-
-def in_panel(lines: list[Line], win_right: int) -> list[Line]:
-    left = panel_left(lines, win_right)
-    return [ln for ln in lines if ln.x1 >= left]
 
 
 # --------------------------------------------------------------------------- #
@@ -1073,7 +1019,7 @@ def open_panel(h: int) -> bool:
     """打开消息面板。
     关键：右上角那个「消息」是个开关——面板已经开着、或者正在转圈加载时再点一下，
     面板反而会被关掉，接着又按旧坐标去点好友，就点进了视频页。所以这里立三条规矩：
-    点之前确认面板确实关着；点完给它 3 秒；同一个位置绝不连点第二下。"""
+    点之前确认面板确实关着；点完轮询等它打开（每次最多 1.1 秒），没反应再隔 0.3 秒补点，绝不连点同一位置。"""
     if panel_is_open(h):
         return True
     if panel_loading(h):
@@ -1941,7 +1887,9 @@ def main() -> int:
     summary = "未执行"
     try:
         ok, summary = run_once(cfg, dry_run=args.probe, ignore_ledger=args.force)
-    except Exception as exc:
+    except BaseException as exc:
+        # 包括 find_window() 超时抛出的 SystemExit("...")：把原因写进 last_result.txt，
+        # 再原样抛出，让 _entry() 给出非 0 退出码。
         summary = f"异常退出：{exc}"
         logging.exception("本轮异常退出")
         raise
