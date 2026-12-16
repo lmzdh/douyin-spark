@@ -54,7 +54,7 @@ DEDUPE_HOURS = 12                     # 12 小时内发过的人不再重发（�
 INSTALL_INFO = APP_DIR / "install.json"
 PAUSE_PATH = APP_DIR / "pause.json"   # 全局暂停开关：定时任务到点先看它，暂停中直接跳过
 
-__version__ = "3.3.1"
+__version__ = "3.3.2"
 
 u32 = ctypes.windll.user32
 k32 = ctypes.windll.kernel32
@@ -677,7 +677,6 @@ def find_douyin_exe() -> Path | None:
 
     home = Path.home()
     fixed = [
-        home / "Desktop" / "全部文件" / "douyin" / "douyin.exe",
         Path(r"C:\Program Files\douyin\douyin.exe"),
         Path(r"C:\Program Files (x86)\douyin\douyin.exe"),
         Path(os.environ.get("LOCALAPPDATA", "")) / "douyin" / "douyin.exe",
@@ -1835,7 +1834,7 @@ def write_install_info() -> None:
 
 def install_task(cfg: dict) -> None:
     hhmm = str(cfg.get("time", "09:00"))
-    name = str(cfg.get("task_name", "DouyinSparkClient"))
+    name = str(cfg.get("task_name", "DouyinSpark"))
     launcher = _install_launcher()
     # 用 Python 安装目录里的 pythonw.exe：不带黑窗口，到点不会弹控制台抢焦点。
     # 不用 C:\Windows\pyw.exe —— 实测这台机器上它会卡死（进程挂着、脚本根本没启动）。
@@ -1870,12 +1869,12 @@ def install_task(cfg: dict) -> None:
 
 
 def uninstall_task(cfg: dict) -> None:
-    name = str(cfg.get("task_name", "DouyinSparkClient"))
+    name = str(cfg.get("task_name", "DouyinSpark"))
     subprocess.run(["schtasks", "/Delete", "/F", "/TN", name], capture_output=True, text=True)
     print(f"已删除计划任务：{name}")
 
 
-def main() -> None:
+def main() -> int:
     ap = argparse.ArgumentParser(description="抖音客户端版续火花（看图操作）", allow_abbrev=False)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--probe", action="store_true", help="只输入不发送，验证界面")
@@ -1899,20 +1898,16 @@ def main() -> None:
     # 程序正在跑的时候也能随时暂停“以后的定时任务”。
     if args.status:
         print(pause_status_text())
-        maybe_pause()
-        return
+        return 0
     if args.pause is not None:
         do_pause(args.pause)
-        maybe_pause()
-        return
+        return 0
     if args.pause_until:
         do_pause_until(args.pause_until)
-        maybe_pause()
-        return
+        return 0
     if args.resume:
         do_resume()
-        maybe_pause()
-        return
+        return 0
 
     t_boot = time.time()
     # OCR 引擎在后台先加载好，真正要识别时就不用现等那 1~2 秒
@@ -1925,26 +1920,22 @@ def main() -> None:
                      paused.get("reason") or "未注明")
     if args.install_task:
         install_task(cfg)
-        maybe_pause()
-        return
+        return 0
     if args.uninstall_task:
         uninstall_task(cfg)
-        maybe_pause()
-        return
+        return 0
 
     # 单实例：两个进程同时抢鼠标和前台窗口，可能把消息发给错误的人
     if not acquire_single_instance():
         logging.warning("已有另一个实例在运行，本次退出（避免两个进程抢鼠标）")
         write_result(True, "已有实例在运行，本次跳过")
-        maybe_pause()
-        return
+        return 0
 
     # 锁屏 / 远程断开：输入和截图都被系统挡在安全桌面外，硬跑只会白跑
     if session_locked():
         logging.warning("当前是锁屏或安全桌面，界面无法操作，本次延后")
         write_result(False, "锁屏未解锁，延后重试")
-        maybe_pause()
-        sys.exit(75)
+        return 75
 
     ok = False
     summary = "未执行"
@@ -1960,20 +1951,43 @@ def main() -> None:
             cands = _window_cands()
             close_douyin(cands[0] if cands else 0)
         write_result(ok, ("演练：" if args.probe else "") + summary)
-    maybe_pause()
     # 退出码给启动器看：0 = 成功，2 = 有失败项（只补发没发出去的人），75 = 锁屏延后
-    sys.exit(0 if ok else 2)
+    return 0 if ok else 2
+
+
+def _entry() -> int:
+    """进程入口：把 main() 的返回值 / 异常统一换算成进程退出码。
+
+    0 = 成功，2 = 有失败项，75 = 锁屏延后，1 = 异常或 find_window 超时这类中止。
+    注意：绝不能在这里把 SystemExit 吞掉后让进程以 0 退出 —— 启动器只看退出码，
+    一旦失败被记成 0，8 分钟重试和锁屏 5 分钟轮询就全部不会触发。
+    """
+    import traceback
+
+    code = 1
+    try:
+        code = int(main())
+    except SystemExit as exc:
+        if isinstance(exc.code, int):
+            code = exc.code
+        elif exc.code is None:
+            code = 0
+        else:
+            logging.error("已停止：%s", exc.code)
+            code = 1
+    except Exception:
+        try:
+            traceback.print_exc()
+        except Exception:
+            pass
+        logging.exception("入口异常退出")
+        code = 1
+    try:
+        maybe_pause()
+    except Exception:
+        pass
+    return code
 
 
 if __name__ == "__main__":
-    import traceback
-
-    try:
-        main()
-    except SystemExit as exc:
-        if exc.code:
-            print(f"\n[已停止] {exc.code}")
-        maybe_pause()
-    except Exception:
-        traceback.print_exc()
-        maybe_pause()
+    sys.exit(_entry())

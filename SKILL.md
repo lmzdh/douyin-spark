@@ -50,6 +50,7 @@ description: 在 Windows 上用本机抖音 PC 客户端，每天定时给指定
 - **单实例**：`main()` 里用 `CreateMutexW("Local\\DouyinSparkClient")` 抢锁，抢不到立即退出并写 `last_result`；两个进程同时操作界面会把消息发给错误的人。
 - **全局暂停**：`%LOCALAPPDATA%\DouyinSpark\pause.json` 是唯一开关。启动器 `main()` 在抢锁、找脚本之前先读它：暂停中直接 `return 0`，**不拉起客户端**；`until` 到点先自动改写为未暂停再继续。客户端的 `--pause/--resume/--status` 不依赖 `config.json`、也不受单实例锁影响；`--once/--probe` 属于手动操作，不读暂停。锁屏重试和失败重试每次都要重新读，不能只在入口读一次。
 - **锁屏/远程断开**：`OpenInputDesktop` 失败时退出码 75，启动器每 5 分钟重试、最多 3 小时；锁屏硬跑只会白跑（输入和截图都被安全桌面挡住）。
+- **退出码不能被吞**：`main()` 返回 int（0 = 成功，2 = 有失败项，75 = 锁屏延后），入口 `_entry()` 统一换算：`SystemExit(整数)` 原样用，`SystemExit(字符串)` 和普通异常记退出码 1，最后 `sys.exit(code)`。绝不能写成 `except SystemExit` 接住却不重抛（v3.2.0 ~ v3.3.1 就是这样，进程永远以 0 退出，启动器把失败当成功，8 分钟重试和锁屏 5 分钟重试从来没触发过）。
 - **多显示器/DPI**：截图统一走 `grab_rect()`（`ImageGrab.grab(all_screens=True)` + 虚拟桌面原点换算），不要直接用 `ImageGrab.grab(bbox=...)`，否则副屏负坐标会截出黑图；进程启动时用 `SetProcessDpiAwarenessContext(-4)`（Per-Monitor v2），旧 `SetProcessDPIAware()` 在多屏不同缩放下会点偏。
 
 ## 排障
