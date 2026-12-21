@@ -4,7 +4,7 @@
 抖音客户端版「续火花」—— 看图操作版
 ====================================
 特点：
-1. 抖音可以最小化放在后台，程序自己还原/最大化窗口，做完再最小化回去。
+1. 抖音可以最小化/缩在托盘放在后台，程序自己还原/最大化窗口，做完再把它正常关闭（不最小化）。
 2. 不按窗口大小算坐标，全部靠截屏 + OCR 找到「消息」「好友昵称」「发送消息」
    这些文字的真实位置再点击，窗口拉大拉小都能用。
 3. 进入聊天后必须核对顶部标题就是这个人，否则绝不输入，避免发错人。
@@ -54,7 +54,7 @@ DEDUPE_HOURS = 12                     # 12 小时内发过的人不再重发（�
 INSTALL_INFO = APP_DIR / "install.json"
 PAUSE_PATH = APP_DIR / "pause.json"   # 全局暂停开关：定时任务到点先看它，暂停中直接跳过
 
-__version__ = "3.3.4"
+__version__ = "3.3.5"
 
 u32 = ctypes.windll.user32
 k32 = ctypes.windll.kernel32
@@ -113,7 +113,7 @@ def grab_rect(x1: int, y1: int, x2: int, y2: int):
 
 
 VK_CTRL, VK_A, VK_V, VK_RETURN, VK_ESC = 0x11, 0x41, 0x56, 0x0D, 0x1B
-SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW = 3, 6, 9, 5
+SW_MAXIMIZE, SW_RESTORE, SW_SHOW = 3, 9, 5
 WM_CLOSE = 0x0010
 CREATE_NO_WINDOW = 0x08000000
 
@@ -421,7 +421,7 @@ def foreground_title() -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 窗口：找窗口 / 还原 / 最小化
+# 窗口：找窗口 / 还原 / 关闭
 # --------------------------------------------------------------------------- #
 def _class_of(h: int) -> str:
     buf = ctypes.create_unicode_buffer(256)
@@ -866,12 +866,6 @@ def wait_ui_ready(h: int, timeout: float = 20.0) -> bool:
     return False
 
 
-def minimize(h: int) -> None:
-    u32.ShowWindowAsync(h, SW_MINIMIZE)
-    logging.info("已把抖音最小化回后台")
-    time.sleep(0.15)
-
-
 class _PROCESSENTRY32W(ctypes.Structure):
     _fields_ = [
         ("dwSize", wt.DWORD),
@@ -934,43 +928,69 @@ def _kill_douyin_processes() -> None:
             pass
 
 
-def close_douyin(h: int) -> None:
-    """把抖音彻底关掉：先发 WM_CLOSE，0.5 秒内没退就直接结束进程树。
-    实测它一般不会在 1.6 秒内自己退，干等只是白白拖慢收尾。"""
+def close_douyin(h: int = 0) -> None:
+    """收尾把抖音正常关闭：像点窗口右上角「×」一样给主窗口发 WM_CLOSE，让抖音自己退出，不再最小化。
+    配合抖音设置「设置 → 基本设置 → 关闭设置」里的「退出应用」：选它时点关闭 = 整个抖音退出；
+    出厂默认是「最小化到托盘」，那样点关闭只会缩进托盘、进程还在。
+    这里发 WM_CLOSE 后等最多 2.5 秒看它退不退：退了就结束；没退再补发一次；
+    仍不退（关闭设置被改回「最小化到托盘」等）才结束进程树兜底，并提示去改设置。"""
+    _CLOSED[0] = True
     if not douyin_running():
         logging.info("抖音已关闭")
         return
-    logging.info("抖音开跑前本来没开着，收尾把它关掉")
-    try:
-        if h:
-            u32.PostMessageW(h, WM_CLOSE, 0, 0)
-    except Exception:
-        pass
+
+    def _win() -> int:
+        if h and u32.IsWindow(h):
+            return h
+        cands = _window_cands()
+        return cands[0] if cands else 0
+
+    w = _win()
+    pid = _pid_of(w) if w else 0
+    logging.info("收尾：关闭抖音（正常关闭，不最小化）")
     t0 = time.time()
-    while time.time() - t0 < 0.5:
-        time.sleep(0.1)
-        if not douyin_running():
-            logging.info("抖音已关闭")
-            return
-    pid = _pid_of(h) if h else 0
+    for attempt in range(2):
+        if w:
+            try:
+                u32.PostMessageW(w, WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+        deadline = time.time() + (2.5 if attempt == 0 else 1.5)
+        while time.time() < deadline:
+            time.sleep(0.1)
+            if pid:
+                if pid not in douyin_pids():
+                    logging.info("抖音已关闭（正常退出，用时 %.2f 秒）", time.time() - t0)
+                    return
+            elif not douyin_running():
+                logging.info("抖音已关闭（正常退出，用时 %.2f 秒）", time.time() - t0)
+                return
+        if not w:
+            w = _win()
+            if w and not pid:
+                pid = _pid_of(w)
+
+    # 正常关闭没能让抖音退出：多半是抖音「关闭设置」还是「最小化到托盘」（点关闭只是缩进托盘），
+    # 或窗口已经不在了但进程还在。兜底结束进程树，并把原因写进日志。
+    logging.warning("发关闭消息后抖音仍未退出（检查抖音：设置 → 基本设置 → 关闭设置 选「退出应用」），改为结束进程兜底")
     if pid:
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
                        capture_output=True, creationflags=CREATE_NO_WINDOW)
         t1 = time.time()
-        while time.time() - t1 < 0.6:
-            if not douyin_running():
+        while time.time() - t1 < 0.8:
+            if pid not in douyin_pids():
                 break
             time.sleep(0.1)
     if douyin_running():
-        for img in ("douyin.exe", "douyin_widget.exe"):
+        for img in ("douyin.exe", "douyin_widget.exe", "douyin_tray.exe"):
             subprocess.run(["taskkill", "/IM", img, "/T", "/F"],
                            capture_output=True, creationflags=CREATE_NO_WINDOW)
         t2 = time.time()
-        while time.time() - t2 < 0.6:
+        while time.time() - t2 < 0.8:
             if not douyin_running():
                 break
             time.sleep(0.1)
-    logging.info("抖音已关闭")
+    logging.info("抖音已关闭" if not douyin_running() else "抖音仍未关闭")
 
 
 # --------------------------------------------------------------------------- #
@@ -1563,8 +1583,9 @@ def list_scroll_top(h: int) -> None:
 
 
 _SCROLLED = [False]        # 这一轮有没有翻过会话列表（翻过才需要在收尾时滚回顶）
-_LAUNCHED = [False]        # 这一轮是不是我们把抖音拉起来的（是的话收尾要关掉）
+_LAUNCHED = [False]        # 这一轮是不是我们把抖音拉起来的（决定要不要等启动动画放完再点）
 _SPAWN_AT = [0.0]          # 本轮拉起抖音客户端的时间戳（冷启动后要等启动动画放完才点得动）
+_CLOSED = [False]          # 本轮有没有执行过收尾关闭（run_once 的 finally 关过了，main 就别再关一遍）
 STARTUP_CLICKABLE_DELAY = 7.6   # 冷启动后启动动画要放 6 秒多（实测最早 7.9 秒左右开始响应点击），之前点了没反应
 _RESTORED: dict[int, bool] = {}   # 已经还原过的窗口（避免反复折腾窗口）
 
@@ -1965,22 +1986,20 @@ def open_chat(h: int, nickname: str) -> bool:
 def run_once(cfg: dict, dry_run: bool = False,
              ignore_ledger: bool = False) -> tuple[bool, str]:
     t0 = time.time()
-    ran_before = douyin_running()      # 开跑前抖音本来是不是开着（决定收尾是关掉还是最小化）
     _LAUNCHED[0] = False
     _SPAWN_AT[0] = 0.0
+    _CLOSED[0] = False
     _RESTORED.clear()
-    _c = _window_cands()
-    was_min = bool(_c) and is_minimized(_c[0])   # 开跑前是不是最小化（find_window 会先把它还原）
     h = find_window()
     _RECT.clear()
     _SCROLLED[0] = False
-    restore(h)
-    if not wait_ui_ready(h, 20.0):
-        logging.warning("界面还没就绪，再给 15 秒…")
-        if not wait_ui_ready(h, 15.0):
-            return False, "抖音界面没有就绪（等不到右上角「消息」图标）"
-    last_nick = None
     try:
+        restore(h)
+        if not wait_ui_ready(h, 20.0):
+            logging.warning("界面还没就绪，再给 15 秒…")
+            if not wait_ui_ready(h, 15.0):
+                return False, "抖音界面没有就绪（等不到右上角「消息」图标）"
+        last_nick = None
         if not panel_is_open(h):
             # 先直接点「消息」，成不了再判断是不是停在壁纸/主页（省掉一次识别）
             if not open_panel(h):
@@ -2037,7 +2056,7 @@ def run_once(cfg: dict, dry_run: bool = False,
             on_list = back_to_list(h, nick)
             if idx < len(pending) - 1:
                 time.sleep(random.uniform(float(delay[0]), float(delay[1])))
-        # 收尾：停在消息列表最上面，然后立刻最小化
+        # 收尾：停在消息列表最上面
         if not on_list and not list_visible(h):
             back_to_list(h, last_nick)
         if _SCROLLED[0]:
@@ -2058,11 +2077,8 @@ def run_once(cfg: dict, dry_run: bool = False,
                      time.time() - t0)
         return ok_all, summary
     finally:
-        if not ran_before:
-            # 本来没开、是我们拉起来的：收尾关掉，不给桌面留一个窗口
-            close_douyin(h)
-        elif was_min or cfg.get("minimize_after", True):
-            minimize(h)
+        # 收尾：无论开跑前抖音是什么状态（前台开着 / 最小化 / 托盘 / 没开），统一正常关闭，不再最小化
+        close_douyin(h)
 
 
 def _install_launcher() -> Path:
@@ -2207,8 +2223,8 @@ def main() -> int:
         logging.exception("本轮异常退出")
         raise
     finally:
-        # 万一中途异常退出：只要我们拉起了抖音，就别把它留在桌面上
-        if _LAUNCHED[0] and douyin_running():
+        # 万一中途异常退出（比如 find_window 超时，run_once 的 finally 还没轮到）：也把抖音关掉
+        if not _CLOSED[0] and douyin_running():
             cands = _window_cands()
             close_douyin(cands[0] if cands else 0)
         write_result(ok, ("演练：" if args.probe else "") + summary)

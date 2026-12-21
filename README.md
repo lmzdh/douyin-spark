@@ -8,7 +8,7 @@
 
 - 到点自动启动/唤醒抖音，不需要提前打开。
 - 按昵称找到好友，进入聊天页，清空输入框后输入文字，逐字核对一致才发送。
-- 发完一个退回消息列表，再处理下一个；结束后按开跑前的状态收尾：本来开着就最小化，程序拉起的就关闭。
+- 发完一个退回消息列表，再处理下一个；结束后无论开跑前抖音是什么状态（前台开着、最小化、托盘或没开），都**正常关闭抖音**（不最小化）。
 - 不依赖固定窗口坐标：UIA 元素查询优先，截图方差和本地 OCR 兜底。
 - 稳定性：发送台账防重复、单实例锁、锁屏延后重试、多屏 / DPI、依赖锁定。
 - v3.3：全局暂停 / 恢复；暂停期间定时任务直接跳过，不打开抖音；支持暂停 N 天或到指定日期自动恢复。
@@ -16,6 +16,7 @@
 - v3.3.2：修复失败被当成成功、不触发重试的问题（退出码不再被吞，8 分钟失败重试与锁屏延后真正生效）；说明书示例昵称脱敏；`task_name` 默认值与文档统一。
 - v3.3.3：清理被替换的过时代码与文档内容（旧压缩包名、旧文件清单、旧安装路径、废弃的截图目录与无用函数）；`find_window()` 中止时 `last_result.txt` 写明原因。
 - v3.3.4：修复右上角「消息」按钮定位错（认错 `douyin_widget.exe` 伴随窗口、排版未稳定就点、`on_video_page()` 被首页「倍速」误判）；真发按回车后必须确认输入框清空 + 聊天区出现新气泡才算成功（日志「已发送并确认」），否则判失败并触发 8 分钟补发；去掉启动时 OCR 预热、UIA 查询带超时、冷启动 11~13 秒 / 已开着时 3~5 秒。
+- v3.3.5：收尾改为**正常关闭抖音**（不再最小化）——无论开跑前抖音是什么状态，跑完统一发关闭消息让它自己退出（需抖音 设置→基本设置→关闭设置 选「退出应用」），不再按「开跑前开着就最小化」处理；删除 `minimize_after` 配置项和最小化代码；同时关闭抖音的「性能加速服务」（开机不再后台预热 `douyin.exe`）。
 
 ## 工作原理
 
@@ -26,7 +27,7 @@
 5. 清空输入框，粘贴文字，逐字核对。
 6. 回车发送，并确认输入框已清空、聊天区出现新气泡（日志「已发送并确认」）才算成功；没发出去会判失败并清空输入框。
 7. 退回消息列表，处理下一个。
-8. 全部结束后收尾。
+8. 全部结束后正常关闭抖音（发窗口关闭消息让它退出，不最小化）。
 
 全程不登录网页版、不扫码、不接触账号密码；OCR 在本机运行，截图不上传。
 
@@ -34,6 +35,7 @@
 
 - Windows 10 / 11，64 位
 - 抖音 PC 客户端已登录（开着、最小化、托盘都可以；没启动时程序会尝试拉起）
+- 抖音设置：`设置 → 基本设置 → 关闭设置` 选「**退出应用**」（选「最小化到托盘」时，点关闭只会缩进托盘、进程不会退出）；建议同时取消勾选「性能加速服务」，避免开机后 `douyin.exe` 预热进程在后台常驻
 - Python 3.10+，推荐 3.12
 - 安装依赖时需要网络；日常发送只需抖音能联网
 - 磁盘约 300 MB（依赖 + 日志）
@@ -78,7 +80,6 @@ powershell -ExecutionPolicy Bypass -File setup_windows.ps1 -SkipProbe
   "random_delay_seconds": [0.6, 1.2],
   "task_name": "DouyinSpark",
   "douyin_exe": "",
-  "minimize_after": true,
   "messages": [
     { "nickname": "好友昵称A", "text": "续火花" },
     { "nickname": "好友昵称B", "text": "续火花" }
@@ -92,7 +93,6 @@ powershell -ExecutionPolicy Bypass -File setup_windows.ps1 -SkipProbe
 | `random_delay_seconds` | 两个好友之间的随机停顿（秒），默认 `[0.6, 1.2]` |
 | `task_name` | Windows 计划任务名称，默认 `DouyinSpark` |
 | `douyin_exe` | 可留空；抖音装在非默认目录且没运行时，填 `douyin.exe` 绝对路径（反斜杠写两个） |
-| `minimize_after` | 跑完后抖音本来开着时，是否最小化，默认 `true` |
 | `messages` | 按顺序处理的好友，`nickname` 是抖音里显示的完整昵称，`text` 是要发的文字 |
 
 注意：`config.json` 含好友昵称，已经写进 `.gitignore`，**不要提交到 GitHub**。仓库里的 `assets/config.template.json` 才是模板。
@@ -159,11 +159,11 @@ douyin-spark/
 ├─ references/
 │  └─ troubleshooting.md
 ├─ docs/
-│  ├─ 使用说明_v3.3.4.txt
-│  ├─ 使用说明_v3.3.4.pdf
-│  └─ release-notes-v3.3.4.md
+│  ├─ 使用说明_v3.3.5.txt
+│  ├─ 使用说明_v3.3.5.pdf
+│  └─ release-notes-v3.3.5.md
 └─ release/
-   └─ 抖音续火花-v3.3.4.zip
+   └─ 抖音续火花-v3.3.5.zip
 ```
 
 `release/` 里的 zip 是完整包（源码 + 文档），方便不想用 git 的人直接下载；压缩包内不再包含 `release/` 自身。仓库只保留当前版本的说明书和安装包，历史版本可在 git 历史中查看。
@@ -175,7 +175,7 @@ douyin-spark/
 - 定时任务日志：`%LOCALAPPDATA%\DouyinSpark\launcher.log`
 - 暂停状态：`%LOCALAPPDATA%\DouyinSpark\pause.json`
 - 详细排障：[references/troubleshooting.md](references/troubleshooting.md)
-- 完整说明：[docs/使用说明_v3.3.4.txt](docs/使用说明_v3.3.4.txt) / [PDF](docs/使用说明_v3.3.4.pdf)
+- 完整说明：[docs/使用说明_v3.3.5.txt](docs/使用说明_v3.3.5.txt) / [PDF](docs/使用说明_v3.3.5.pdf)
 
 ## 隐私与合规
 
